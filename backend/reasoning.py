@@ -84,7 +84,8 @@ class CognitiveReasoningEngine:
                         pdf_snippets: Optional[List[str]] = None,
                         conversation_id: str = None,
                         current_emotion: str = "neutral",
-                        voice_mode: bool = False) -> Dict[str, Any]:
+                        voice_mode: bool = False,
+                        provider_name: Optional[str] = None) -> Dict[str, Any]:
         """
         Process a user message through the cognitive loop.
 
@@ -97,6 +98,7 @@ class CognitiveReasoningEngine:
             conversation_id: Conversation ID
             current_emotion: User's current emotion
             voice_mode: If True, generates shorter responses optimized for TTS
+            provider_name: Optional override for the AI provider to use
 
         Returns:
             Response dictionary with message, reasoning, and metadata
@@ -121,7 +123,13 @@ class CognitiveReasoningEngine:
             response_plan["voice_mode"] = voice_mode
 
             
-            response = await self._generate_response(response_plan, processed_input, recalled_info, voice_mode=voice_mode)
+            response = await self._generate_response(
+                response_plan, 
+                processed_input, 
+                recalled_info, 
+                voice_mode=voice_mode,
+                provider_name=provider_name
+            )
 
             
             # Skip memory actions in voice mode for speed
@@ -306,6 +314,7 @@ class CognitiveReasoningEngine:
         recalled_info: Dict[str, Any],
         stream: bool = False,
         voice_mode: bool = False,
+        provider_name: Optional[str] = None,
     ):
         """
         Generate a response using the active AI provider.
@@ -314,6 +323,7 @@ class CognitiveReasoningEngine:
             response_plan: The planned response strategy and context
             stream: If True, returns an async generator of chunks
             voice_mode: If True, uses voice prompt and shorter token limit
+            provider_name: Optional override for the AI provider to use
 
         Returns:
             Response string (stream=False) or async generator of chunks (stream=True)
@@ -342,9 +352,21 @@ class CognitiveReasoningEngine:
             {"role": "user", "content": user_prompt},
         ]
 
-        logger.info(f"LLM request via provider='{self.provider.name if self.provider else 'none'}' messages={json.dumps(messages, indent=2)}")
-
+        # Use the requested provider if specified, otherwise fall back to the active one
         active_provider = self.provider
+        if provider_name:
+            try:
+                from backend.ai_providers import get_registry
+                registry = get_registry()
+                ov = registry.get_provider(provider_name)
+                if ov and ov.is_available:
+                    active_provider = ov
+                    logger.info(f"Using provider override: {provider_name}")
+            except Exception as e:
+                logger.warning(f"Failed to use provider override '{provider_name}': {e}")
+
+        logger.info(f"LLM request via provider='{active_provider.name if active_provider else 'none'}'")
+
         if active_provider is None:
             return "No AI provider is configured. Please check your API keys."
 

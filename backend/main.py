@@ -1017,7 +1017,8 @@ async def chat(
             stm_memories=stm_list,
             ltm_memories=ltm_list,
             pdf_snippets=pdf_snippets,
-            current_emotion=request.emotion
+            current_emotion=request.emotion,
+            provider_name=request.provider
         )
 
         
@@ -1179,7 +1180,11 @@ async def chat_stream(
 
             # Stream response chunks
             response_generator = await reasoning_engine._generate_response(
-                response_plan, processed_input, recalled_info, stream=True
+                response_plan, 
+                processed_input, 
+                recalled_info, 
+                stream=True,
+                provider_name=request.provider
             )
             
             async for chunk in response_generator:

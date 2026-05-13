@@ -33,6 +33,7 @@ class AIProviderBase(ABC):
     """Common interface that every LLM provider must implement."""
 
     name: str = "base"
+    display_name: str = "Base Provider"
     default_model: str = ""
 
     def __init__(self, api_key: str, model: Optional[str] = None):
@@ -65,6 +66,7 @@ class AIProviderBase(ABC):
     def to_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
+            "display_name": self.display_name,
             "model": self.model,
             "available": self.is_available,
         }
@@ -78,6 +80,7 @@ class GeminiProvider(AIProviderBase):
     """Google Gemini provider using the google-generativeai SDK."""
 
     name = "gemini"
+    display_name = "Gemini"
     default_model = "gemini-2.5-flash"
 
     def __init__(self, api_key: str, model: Optional[str] = None):
@@ -244,6 +247,7 @@ class PerplexityProvider(AIProviderBase):
     """Perplexity AI provider via its OpenAI-compatible REST API."""
 
     name = "perplexity"
+    display_name = "Perplexity"
     default_model = "sonar"
 
     def __init__(self, api_key: str, model: Optional[str] = None):
@@ -429,6 +433,7 @@ class HuggingFaceProvider(AIProviderBase):
     """
 
     name = "huggingface"
+    display_name = "FineTuned Model"
     default_model = "shashwat417v/cognitive-ai-mental-health-1.5b"
 
     def __init__(

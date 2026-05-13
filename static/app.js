@@ -264,12 +264,21 @@ function renderProviderSelector() {
         <button
           class="provider-opt-btn ${current === 'gemini' ? 'active' : ''}"
           data-provider="gemini"
+          title="Google Gemini"
         >
           Gemini
         </button>
         <button
+          class="provider-opt-btn ${current === 'huggingface' ? 'active' : ''}"
+          data-provider="huggingface"
+          title="Finetuned Mental Health Model"
+        >
+          FineTuned Model
+        </button>
+        <button
           class="provider-opt-btn ${current === 'perplexity' ? 'active' : ''}"
           data-provider="perplexity"
+          title="Perplexity AI"
         >
           Perplexity
         </button>
@@ -642,6 +651,7 @@ function toggleProfileDropdown() {
 async function switchProvider(provider) {
   if (provider === state.aiProvider) return;
   
+  const previous = state.aiProvider;
   state.aiProvider = provider;
   try { localStorage.setItem('cognitiveai_provider', provider); } catch (_) {}
   
@@ -660,10 +670,16 @@ async function switchProvider(provider) {
     });
     
     if (!res.ok) {
-      console.warn(`Backend provider sync responded with status ${res.status}`);
+      const data = await res.json();
+      state.error = data.detail || `Provider '${provider}' is currently unavailable.`;
+      state.aiProvider = previous;
+      render();
     }
   } catch (e) {
     console.error('Failed to sync provider with backend:', e);
+    state.error = 'Connection error: Could not switch AI provider.';
+    state.aiProvider = previous;
+    render();
   }
 }
 
