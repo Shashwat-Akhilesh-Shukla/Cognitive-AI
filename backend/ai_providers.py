@@ -2,8 +2,10 @@
 AI Provider Abstraction Layer for CognitiveAI
 
 Supports multiple LLM backends:
-  - GeminiProvider  (default)  — Google Gemini via google-generativeai SDK
-  - PerplexityProvider         — Perplexity AI via OpenAI-compatible REST API
+  - GeminiProvider        (default)  — Google Gemini via google-generativeai SDK
+  - PerplexityProvider               — Perplexity AI via OpenAI-compatible REST API
+  - HuggingFaceProvider              — Local / Hub model via 🤗 Transformers
+                                       Default: shashwat417v/cognitive-ai-mental-health-1.5b
 
 The active provider is managed by AIProviderRegistry which is initialised
 once at startup and can be switched at runtime via the /ai/provider endpoint.
@@ -402,6 +404,249 @@ class PerplexityProvider(AIProviderBase):
 
 
 # ---------------------------------------------------------------------------
+# HuggingFace Provider
+# ---------------------------------------------------------------------------
+
+class HuggingFaceProvider(AIProviderBase):
+    """
+    Provider that loads a model directly from HuggingFace Hub (or a local path)
+    using the 🤗 Transformers library.
+
+    Default model: shashwat417v/cognitive-ai-mental-health-1.5b
+    (a Qwen2-1.5B fine-tuned with PEFT/LoRA adapters for mental-health therapy)
+
+    Constructor args
+    ----------------
+    api_key : str
+        HuggingFace Hub token (HF_TOKEN).  Pass an empty string to use only
+        publicly accessible repos.
+    model : str | None
+        Hub repo ID or local path.  Defaults to the fine-tuned mental-health model.
+    device : str | None
+        'cpu', 'cuda', 'mps', or None for auto-detection.
+    load_in_8bit : bool
+        Quantise to 8-bit with bitsandbytes (requires CUDA).
+    """
+
+    name = "huggingface"
+    default_model = "shashwat417v/cognitive-ai-mental-health-1.5b"
+
+    def __init__(
+        self,
+        api_key: str = "",
+        model: Optional[str] = None,
+        device: Optional[str] = None,
+        load_in_8bit: bool = False,
+    ):
+        # HuggingFace providers don't *require* an API key for public repos,
+        # so we treat availability as True regardless and handle auth gracefully.
+        super().__init__(api_key or "_public_", model)
+        self._hf_token: Optional[str] = api_key if api_key else None
+        self._device = device
+        self._load_in_8bit = load_in_8bit
+        self._pipeline = None
+        self._tokenizer = None
+        self._available = False  # will flip to True after successful load
+
+        self._load_model()
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _load_model(self) -> None:
+        """Load tokenizer + model into a text-generation pipeline."""
+        try:
+            import torch  # type: ignore
+            from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline  # type: ignore
+
+            logger.info(
+                f"HuggingFaceProvider: loading '{self.model}' … "
+                "(this may take a while on first run)"
+            )
+
+            # Determine device
+            if self._device:
+                device_str = self._device
+            elif torch.cuda.is_available():
+                device_str = "cuda"
+            elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                device_str = "mps"
+            else:
+                device_str = "cpu"
+
+            logger.info(f"HuggingFaceProvider: using device='{device_str}'")
+
+            tokenizer_kwargs: Dict[str, Any] = {"trust_remote_code": True}
+            model_kwargs: Dict[str, Any] = {"trust_remote_code": True}
+
+            if self._hf_token:
+                tokenizer_kwargs["token"] = self._hf_token
+                model_kwargs["token"] = self._hf_token
+
+            if self._load_in_8bit and device_str == "cuda":
+                model_kwargs["load_in_8bit"] = True
+            else:
+                model_kwargs["torch_dtype"] = torch.float16 if device_str in ("cuda", "mps") else torch.float32
+
+            tokenizer = AutoTokenizer.from_pretrained(self.model, **tokenizer_kwargs)
+            model_obj = AutoModelForCausalLM.from_pretrained(self.model, **model_kwargs)
+
+            # Build pipeline
+            pipe_device: Any = 0 if device_str == "cuda" else (-1 if device_str == "cpu" else device_str)
+            self._pipeline = pipeline(
+                "text-generation",
+                model=model_obj,
+                tokenizer=tokenizer,
+                device=pipe_device,
+                trust_remote_code=True,
+            )
+            self._tokenizer = tokenizer
+            self._available = True
+            logger.info(f"HuggingFaceProvider: '{self.model}' loaded successfully on {device_str}")
+
+        except ImportError as exc:
+            logger.warning(
+                f"HuggingFaceProvider: missing dependency — {exc}. "
+                "Run: pip install transformers torch accelerate"
+            )
+        except Exception as exc:
+            logger.warning(f"HuggingFaceProvider: model load failed — {exc}")
+
+    def _build_prompt(self, messages: List[Dict[str, str]]) -> str:
+        """
+        Convert OpenAI-style message list to a single prompt string.
+        Tries the tokenizer's chat template first; falls back to manual formatting.
+        """
+        if self._tokenizer is not None and hasattr(self._tokenizer, "apply_chat_template"):
+            try:
+                return self._tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+            except Exception:
+                pass  # fall through to manual format
+
+        # Manual fallback
+        parts: List[str] = []
+        for msg in messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if role == "system":
+                parts.append(f"<|system|>\n{content}<|end|>")
+            elif role == "assistant":
+                parts.append(f"<|assistant|>\n{content}<|end|>")
+            else:
+                parts.append(f"<|user|>\n{content}<|end|>")
+        parts.append("<|assistant|>")
+        return "\n".join(parts)
+
+    def _run_inference(self, prompt: str, max_tokens: int, temperature: float) -> str:
+        """Synchronous inference — always call via asyncio.to_thread."""
+        output = self._pipeline(
+            prompt,
+            max_new_tokens=max_tokens,
+            temperature=max(temperature, 0.01),  # 0 is invalid for sampling
+            do_sample=temperature > 0,
+            pad_token_id=self._tokenizer.eos_token_id if self._tokenizer else 0,
+            return_full_text=False,  # return only the generated portion
+        )
+        if output and isinstance(output, list):
+            generated = output[0].get("generated_text", "")
+            return generated.strip()
+        return ""
+
+    # ------------------------------------------------------------------
+    # AIProviderBase interface
+    # ------------------------------------------------------------------
+
+    async def generate(
+        self,
+        messages: List[Dict[str, str]],
+        max_tokens: int = 512,
+        temperature: float = 0.7,
+    ) -> str:
+        if not self._available or self._pipeline is None:
+            raise RuntimeError(
+                "HuggingFaceProvider is not available — model failed to load. "
+                "Check logs for details."
+            )
+        prompt = self._build_prompt(messages)
+        try:
+            result = await asyncio.to_thread(
+                self._run_inference, prompt, max_tokens, temperature
+            )
+            return result or "I'm unable to generate a response right now."
+        except Exception as exc:
+            logger.error(f"HuggingFaceProvider.generate error: {exc}")
+            raise
+
+    async def stream(
+        self,
+        messages: List[Dict[str, str]],
+        max_tokens: int = 512,
+        temperature: float = 0.7,
+    ) -> AsyncGenerator[str, None]:
+        """
+        Pseudo-streaming: runs full inference in a thread, then yields the
+        response in word-level chunks so the client still gets a streaming
+        experience. True token streaming requires TextIteratorStreamer.
+        """
+        if not self._available or self._pipeline is None:
+            yield "HuggingFace provider is not available — model failed to load."
+            return
+
+        try:
+            # Use TextIteratorStreamer for real streaming if transformers >= 4.28
+            from transformers import TextIteratorStreamer  # type: ignore
+            import threading
+
+            prompt = self._build_prompt(messages)
+            streamer = TextIteratorStreamer(
+                self._tokenizer, skip_prompt=True, skip_special_tokens=True
+            )
+
+            generation_kwargs = dict(
+                text_inputs=prompt,
+                max_new_tokens=max_tokens,
+                temperature=max(temperature, 0.01),
+                do_sample=temperature > 0,
+                pad_token_id=self._tokenizer.eos_token_id if self._tokenizer else 0,
+                streamer=streamer,
+            )
+
+            thread = threading.Thread(
+                target=lambda: self._pipeline(**generation_kwargs), daemon=True
+            )
+            thread.start()
+
+            # Yield tokens as they are produced
+            for token in streamer:
+                if token:
+                    yield token
+
+            thread.join()
+
+        except ImportError:
+            # Fallback: full inference then word-chunked yield
+            try:
+                full_response = await self.generate(messages, max_tokens, temperature)
+                for word in full_response.split():
+                    yield word + " "
+                    await asyncio.sleep(0)  # allow event loop to breathe
+            except Exception as exc:
+                logger.error(f"HuggingFaceProvider.stream fallback error: {exc}")
+                yield "I'm having trouble generating a response right now. Please try again."
+        except Exception as exc:
+            logger.error(f"HuggingFaceProvider.stream error: {exc}")
+            yield "I'm having trouble generating a response right now. Please try again."
+
+    def to_dict(self) -> Dict[str, Any]:
+        base = super().to_dict()
+        base["device"] = self._device or "auto"
+        return base
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -469,7 +714,8 @@ class AIProviderRegistry:
 
         raise RuntimeError(
             "No AI provider is available. "
-            "Please set GEMINI_API_KEY or PERPLEXITY_API_KEY in your .env file."
+            "Please set GEMINI_API_KEY, PERPLEXITY_API_KEY, or ensure the "
+            "HuggingFace model can be loaded (transformers + torch required)."
         )
 
     @property
@@ -508,13 +754,46 @@ def get_registry() -> AIProviderRegistry:
 def init_providers(
     gemini_api_key: str = "",
     perplexity_api_key: str = "",
+    hf_token: str = "",
     preferred: str = "gemini",
     gemini_model: Optional[str] = None,
     perplexity_model: Optional[str] = None,
+    hf_model: Optional[str] = None,
+    hf_device: Optional[str] = None,
+    hf_load_in_8bit: bool = False,
+    load_hf: bool = False,
 ) -> AIProviderRegistry:
     """
     Convenience function called once at startup.
-    Registers both providers and auto-selects the active one.
+    Registers all configured providers and auto-selects the active one.
+
+    Parameters
+    ----------
+    gemini_api_key : str
+        Google Gemini API key (GEMINI_API_KEY env var).
+    perplexity_api_key : str
+        Perplexity AI API key (PERPLEXITY_API_KEY env var).
+    hf_token : str
+        HuggingFace Hub token for private repos (HF_TOKEN env var).
+        Leave empty for public repos.
+    preferred : str
+        Name of the provider to activate first ('gemini', 'perplexity',
+        or 'huggingface').
+    gemini_model : str | None
+        Override the default Gemini model.
+    perplexity_model : str | None
+        Override the default Perplexity model.
+    hf_model : str | None
+        Override the default HuggingFace model repo / local path.
+        Defaults to 'shashwat417v/cognitive-ai-mental-health-1.5b'.
+    hf_device : str | None
+        Device for the HuggingFace model ('cpu', 'cuda', 'mps', or None for auto).
+    hf_load_in_8bit : bool
+        Enable 8-bit quantisation via bitsandbytes (CUDA only).
+    load_hf : bool
+        Whether to load the HuggingFace provider at startup.
+        Set to True when AI_PROVIDER=huggingface or HF_ENABLED=true.
+        Loading is deferred by default because it downloads a multi-GB model.
     """
     global _registry
     _registry = AIProviderRegistry()
@@ -524,6 +803,16 @@ def init_providers(
 
     _registry.register(gemini)
     _registry.register(perplexity)
+
+    if load_hf or preferred == "huggingface":
+        hf = HuggingFaceProvider(
+            api_key=hf_token,
+            model=hf_model,
+            device=hf_device,
+            load_in_8bit=hf_load_in_8bit,
+        )
+        _registry.register(hf)
+
     _registry.auto_select(preferred)
 
     return _registry

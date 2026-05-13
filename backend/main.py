@@ -198,12 +198,15 @@ def validate_environment():
     if missing:
         raise RuntimeError(f"Missing required environment variables: {', '.join(missing)}")
 
-    # At least one AI provider key is required
+    # At least one AI provider key is required (HuggingFace is exempt — public repos need no key)
     gemini_key = os.getenv("GEMINI_API_KEY", "")
     perplexity_key = os.getenv("PERPLEXITY_API_KEY", "")
-    if not gemini_key and not perplexity_key:
+    preferred = os.getenv("AI_PROVIDER", "gemini")
+    hf_enabled = os.getenv("HF_ENABLED", "false").lower() in ("1", "true", "yes")
+    if not gemini_key and not perplexity_key and preferred != "huggingface" and not hf_enabled:
         raise RuntimeError(
-            "At least one AI provider key is required: GEMINI_API_KEY or PERPLEXITY_API_KEY"
+            "At least one AI provider key is required: GEMINI_API_KEY or PERPLEXITY_API_KEY "
+            "(or set AI_PROVIDER=huggingface / HF_ENABLED=true to use the local HuggingFace model)"
         )
 
     logger.info("✓ Environment validation passed")
@@ -250,20 +253,34 @@ def initialize_memory_systems():
         
         pdf_loader = PDFLoader(ltm_manager)
 
-        # Initialize AI providers (Gemini default, Perplexity fallback)
+        # Initialize AI providers (Gemini default, Perplexity fallback, HuggingFace optional)
         gemini_api_key = os.getenv("GEMINI_API_KEY", "")
         perplexity_api_key = os.getenv("PERPLEXITY_API_KEY", "")
         preferred_provider = os.getenv("AI_PROVIDER", "gemini")
+        hf_token = os.getenv("HF_TOKEN", "")
+        hf_model = os.getenv("HF_MODEL", "")  # falls back to default in HuggingFaceProvider
+        hf_device = os.getenv("HF_DEVICE", None)
+        hf_enabled = os.getenv("HF_ENABLED", "false").lower() in ("1", "true", "yes")
 
         if not gemini_api_key:
             logger.warning("GEMINI_API_KEY not set — GeminiProvider will be unavailable")
         if not perplexity_api_key:
             logger.warning("PERPLEXITY_API_KEY not set — PerplexityProvider will be unavailable")
+        if preferred_provider == "huggingface" or hf_enabled:
+            logger.info(
+                f"HuggingFace provider requested "
+                f"(model={hf_model or 'shashwat417v/cognitive-ai-mental-health-1.5b'}, "
+                f"device={hf_device or 'auto'})"
+            )
 
         provider_registry = init_providers(
             gemini_api_key=gemini_api_key,
             perplexity_api_key=perplexity_api_key,
+            hf_token=hf_token,
             preferred=preferred_provider,
+            hf_model=hf_model or None,
+            hf_device=hf_device or None,
+            load_hf=hf_enabled,
         )
         active_provider = provider_registry.active_provider
         logger.info(f"Active AI provider: {active_provider.name} (model={active_provider.model})")
