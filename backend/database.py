@@ -541,6 +541,11 @@ db: Optional[Database] = None
 def get_database() -> Database:
     """Get or initialize the global database instance."""
     global db
+    logger.info(f"get_database called. Current db state: {db is not None}")
     if db is None:
+        logger.info("Initializing new Database instance")
         db = Database()
+    logger.info(f"get_database returning db. Is None? {db is None}")
+    if db is None:
+        raise RuntimeError("Database instance is None after creation attempt!")
     return db

@@ -648,6 +648,9 @@ async def signup(request: SignupRequest):
 
     Validates username/password, stores hashed password in DB, returns JWT token.
     """
+    global db
+    if not db:
+        db = get_database()
     if not db:
         raise HTTPException(status_code=503, detail="Database not initialized")
 
@@ -705,12 +708,12 @@ async def login(request: LoginRequest):
 
     Verifies username and password, returns token on success.
     """
-    if not db:
+    db_instance = get_database()
+    if not db_instance:
         raise HTTPException(status_code=503, detail="Database not initialized")
-
+    
     try:
-        
-        user = db.get_user_by_username(request.username)
+        user = db_instance.get_user_by_username(request.username)
         if not user:
             raise HTTPException(status_code=401, detail="Invalid username or password")
 
@@ -804,6 +807,9 @@ async def logout(user_id: str = Depends(get_current_user)):
 @app.get("/auth/me")
 async def get_current_user_info(user_id: str = Depends(get_current_user)):
     """Get current user's information."""
+    global db
+    if not db:
+        db = get_database()
     if not db:
         raise HTTPException(status_code=503, detail="Database not initialized")
 
