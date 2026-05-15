@@ -129,18 +129,61 @@ function ProviderSelector({ current, onChange, token }) {
   return (
     <div className="provider-selector">
       <div className="provider-label">AI Intelligence</div>
+
+      {/* Cloud providers */}
       <div className="provider-options">
         <button
+          id="provider-btn-gemini"
           className={`provider-opt-btn ${current === 'gemini' ? 'active' : ''}`}
           onClick={() => handleSwitch('gemini')}
+          title="Google Gemini 2.5 Flash"
         >
           Gemini
         </button>
         <button
+          id="provider-btn-perplexity"
           className={`provider-opt-btn ${current === 'perplexity' ? 'active' : ''}`}
           onClick={() => handleSwitch('perplexity')}
+          title="Perplexity Sonar"
         >
           Perplexity
+        </button>
+      </div>
+
+      {/* Fine-tuned local models */}
+      <div className="provider-label provider-label-sub">FineTuned Models</div>
+      <div className="provider-options provider-options-grid">
+        <button
+          id="provider-btn-hf-1b5"
+          className={`provider-opt-btn ${current === 'huggingface' ? 'active' : ''}`}
+          onClick={() => handleSwitch('huggingface')}
+          title="shashwat417v/cognitive-ai-mental-health-1.5b"
+        >
+          1.5B
+        </button>
+        <button
+          id="provider-btn-hf-7b"
+          className={`provider-opt-btn ${current === 'huggingface_7b' ? 'active' : ''}`}
+          onClick={() => handleSwitch('huggingface_7b')}
+          title="SpaceXerror/cognitive-ai-mental-health-7b"
+        >
+          7B
+        </button>
+        <button
+          id="provider-btn-hf-qlora"
+          className={`provider-opt-btn ${current === 'huggingface_qlora' ? 'active' : ''}`}
+          onClick={() => handleSwitch('huggingface_qlora')}
+          title="lilpekka/mental-health-qlora"
+        >
+          QLoRA
+        </button>
+        <button
+          id="provider-btn-hf-llama"
+          className={`provider-opt-btn ${current === 'huggingface_llama' ? 'active' : ''}`}
+          onClick={() => handleSwitch('huggingface_llama')}
+          title="DemonicCat/cognitiveai-llama-mental-health"
+        >
+          Llama
         </button>
       </div>
     </div>

@@ -448,6 +448,28 @@ body {
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
 }
 
+/* Sub-label for finetuned section */
+.provider-label-sub {
+  margin-top: 4px;
+}
+
+/* 2×2 grid for the 4 finetuned model buttons */
+.provider-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: #090909;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.provider-options-grid .provider-opt-btn {
+  padding: 5px 4px;
+  font-size: 11px;
+}
+
+
 /* ===== CHAT MAIN ===== */
 .chat-main {
   flex: 1;
