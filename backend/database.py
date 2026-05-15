@@ -1,33 +1,37 @@
 """
 Database layer for CognitiveAI with User model.
 Handles user persistence and authentication.
-Uses PostgreSQL via psycopg2.
+Uses SQLite3.
 """
 from backend.security import (
     encrypt_message, decrypt_message,
     generate_user_key, encrypt_user_key, decrypt_user_key, get_user_cipher
 )
-import psycopg2
-import psycopg2.extras
-from psycopg2 import IntegrityError as PgIntegrityError
+import sqlite3
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 import logging
 import json
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), ".env"))
 
 logger = logging.getLogger(__name__)
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://ai_therapist:ai_project@localhost:5432/ai_therapist")
+DATABASE_PATH = Path(__file__).parent.parent / "cognitiveai.db"
 
 
-def get_connection() -> psycopg2.extensions.connection:
-    """Create a psycopg2 connection to PostgreSQL."""
-    conn = psycopg2.connect(DATABASE_URL)
-    conn.autocommit = False
+def get_connection() -> sqlite3.Connection:
+    """Create a sqlite3 connection configured for WAL mode and reasonable timeouts."""
+    conn = sqlite3.connect(str(DATABASE_PATH), timeout=30, check_same_thread=False)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+    except Exception:
+        pass
     return conn
 
 
@@ -52,7 +56,7 @@ class User:
 
 
 class Database:
-    """PostgreSQL database manager for users."""
+    """SQLite database manager for users."""
 
     def __init__(self):
         self.init_db()
@@ -61,8 +65,8 @@ class Database:
         """Initialize database schema."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute("""
+            with conn:
+                conn.execute("""
                     CREATE TABLE IF NOT EXISTS users (
                         user_id TEXT PRIMARY KEY,
                         username TEXT UNIQUE NOT NULL,
@@ -74,59 +78,55 @@ class Database:
                 """)
 
                 # Migration check: ensure encryption_key_encrypted exists (for existing DBs)
-                cur.execute("""
-                    SELECT column_name FROM information_schema.columns
-                    WHERE table_name = 'users' AND column_name = 'encryption_key_encrypted'
-                """)
-                if not cur.fetchone():
+                cursor = conn.execute("PRAGMA table_info(users)")
+                columns = [row[1] for row in cursor.fetchall()]
+                if "encryption_key_encrypted" not in columns:
                     logger.info("Migrating users table: adding encryption_key_encrypted column")
                     try:
-                        cur.execute("ALTER TABLE users ADD COLUMN encryption_key_encrypted TEXT")
+                        conn.execute("ALTER TABLE users ADD COLUMN encryption_key_encrypted TEXT")
                     except Exception as e:
                         logger.error(f"Migration failed: {e}")
 
-                cur.execute("""
+                conn.execute("""
                     CREATE TABLE IF NOT EXISTS pdf_documents (
                         document_id TEXT PRIMARY KEY,
                         user_id TEXT NOT NULL,
                         filename TEXT,
                         title TEXT,
                         file_size INTEGER,
-                        upload_timestamp DOUBLE PRECISION,
+                        upload_timestamp REAL,
                         metadata TEXT
                     )
                 """)
 
                 # Drop old chats table (replaced by conversations + messages)
-                cur.execute("DROP TABLE IF EXISTS chats")
+                conn.execute("DROP TABLE IF EXISTS chats")
 
-                cur.execute("""
+                conn.execute("""
                     CREATE TABLE IF NOT EXISTS conversations (
                         conversation_id TEXT PRIMARY KEY,
                         user_id TEXT NOT NULL,
                         title TEXT,
-                        created_at DOUBLE PRECISION NOT NULL,
-                        updated_at DOUBLE PRECISION NOT NULL
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL
                     )
                 """)
 
-                cur.execute("""
+                conn.execute("""
                     CREATE TABLE IF NOT EXISTS messages (
                         message_id TEXT PRIMARY KEY,
                         conversation_id TEXT NOT NULL,
                         user_id TEXT NOT NULL,
                         role TEXT NOT NULL,
                         content TEXT NOT NULL,
-                        timestamp DOUBLE PRECISION NOT NULL,
+                        timestamp REAL NOT NULL,
                         metadata TEXT,
-                        FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id)
+                        FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
                     )
                 """)
 
-            conn.commit()
-            logger.info(f"PostgreSQL database initialized. URL: {DATABASE_URL.split('@')[-1]}")
+            logger.info(f"SQLite database initialized at {DATABASE_PATH}")
         except Exception as e:
-            conn.rollback()
             logger.error(f"Database init failed: {e}")
             raise
         finally:
@@ -143,20 +143,17 @@ class Database:
 
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO users (user_id, username, password_hash, email, created_at, encryption_key_encrypted) VALUES (%s, %s, %s, %s, %s, %s)",
+            with conn:
+                conn.execute(
+                    "INSERT INTO users (user_id, username, password_hash, email, created_at, encryption_key_encrypted) VALUES (?, ?, ?, ?, ?, ?)",
                     (user.user_id, user.username, user.password_hash, user.email, user.created_at, user.encryption_key_encrypted)
                 )
-            conn.commit()
             logger.info(f"User created: {username} (Secure Key Generated)")
             return user
-        except PgIntegrityError as e:
-            conn.rollback()
+        except sqlite3.IntegrityError as e:
             logger.error(f"Failed to create user {username}: {e}")
             raise
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to create user {username}: {e}")
             raise
         finally:
@@ -166,12 +163,10 @@ class Database:
         """Retrieve user by username."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE username = %s",
-                    (username,)
-                )
-                row = cur.fetchone()
+            row = conn.execute(
+                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE username = ?",
+                (username,)
+            ).fetchone()
             if row:
                 return User(row[0], row[1], row[2], row[3], row[4], row[5])
             return None
@@ -182,12 +177,10 @@ class Database:
         """Retrieve user by user_id."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE user_id = %s",
-                    (user_id,)
-                )
-                row = cur.fetchone()
+            row = conn.execute(
+                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE user_id = ?",
+                (user_id,)
+            ).fetchone()
             if row:
                 return User(row[0], row[1], row[2], row[3], row[4], row[5])
             return None
@@ -198,12 +191,11 @@ class Database:
         """Check if username already exists."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT 1 FROM users WHERE username = %s",
-                    (username,)
-                )
-                return cur.fetchone() is not None
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE username = ?",
+                (username,)
+            ).fetchone()
+            return row is not None
         finally:
             conn.close()
 
@@ -211,13 +203,11 @@ class Database:
         """Delete a user (for cleanup/testing)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
-                deleted = cur.rowcount
-            conn.commit()
+            with conn:
+                cursor = conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+                deleted = cursor.rowcount
             return deleted > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to delete user {user_id}: {e}")
             return False
         finally:
@@ -228,24 +218,22 @@ class Database:
         meta_json = json.dumps(metadata or {})
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
+            with conn:
+                conn.execute(
                     """
                     INSERT INTO pdf_documents (document_id, user_id, filename, title, file_size, upload_timestamp, metadata)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (document_id) DO UPDATE SET
-                        user_id = EXCLUDED.user_id,
-                        filename = EXCLUDED.filename,
-                        title = EXCLUDED.title,
-                        file_size = EXCLUDED.file_size,
-                        upload_timestamp = EXCLUDED.upload_timestamp,
-                        metadata = EXCLUDED.metadata
+                        user_id = excluded.user_id,
+                        filename = excluded.filename,
+                        title = excluded.title,
+                        file_size = excluded.file_size,
+                        upload_timestamp = excluded.upload_timestamp,
+                        metadata = excluded.metadata
                     """,
                     (document_id, user_id, filename, title, file_size, upload_timestamp, meta_json)
                 )
-            conn.commit()
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to upsert pdf metadata {document_id}: {e}")
             raise
         finally:
@@ -255,12 +243,10 @@ class Database:
         """Retrieve PDF metadata entries for a given user."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT document_id, filename, title, file_size, upload_timestamp, metadata FROM pdf_documents WHERE user_id = %s",
-                    (user_id,)
-                )
-                rows = cur.fetchall()
+            rows = conn.execute(
+                "SELECT document_id, filename, title, file_size, upload_timestamp, metadata FROM pdf_documents WHERE user_id = ?",
+                (user_id,)
+            ).fetchall()
             results: List[Dict[str, Any]] = []
             for r in rows:
                 try:
@@ -283,16 +269,14 @@ class Database:
         """Delete PDF metadata entry (scoped to user if provided)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
+            with conn:
                 if user_id:
-                    cur.execute("DELETE FROM pdf_documents WHERE document_id = %s AND user_id = %s", (document_id, user_id))
+                    cursor = conn.execute("DELETE FROM pdf_documents WHERE document_id = ? AND user_id = ?", (document_id, user_id))
                 else:
-                    cur.execute("DELETE FROM pdf_documents WHERE document_id = %s", (document_id,))
-                deleted = cur.rowcount
-            conn.commit()
+                    cursor = conn.execute("DELETE FROM pdf_documents WHERE document_id = ?", (document_id,))
+                deleted = cursor.rowcount
             return deleted > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to delete pdf metadata {document_id}: {e}")
             return False
         finally:
@@ -310,16 +294,14 @@ class Database:
 
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO conversations (conversation_id, user_id, title, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)",
+            with conn:
+                conn.execute(
+                    "INSERT INTO conversations (conversation_id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
                     (conversation_id, user_id, title, created, updated)
                 )
-            conn.commit()
             logger.debug(f"Conversation created for user {user_id}: {conversation_id}")
             return conversation_id
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to create conversation for user {user_id}: {e}")
             raise
         finally:
@@ -329,12 +311,10 @@ class Database:
         """Retrieve a conversation by ID (scoped to user)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT conversation_id, user_id, title, created_at, updated_at FROM conversations WHERE conversation_id = %s AND user_id = %s",
-                    (conversation_id, user_id)
-                )
-                row = cur.fetchone()
+            row = conn.execute(
+                "SELECT conversation_id, user_id, title, created_at, updated_at FROM conversations WHERE conversation_id = ? AND user_id = ?",
+                (conversation_id, user_id)
+            ).fetchone()
             if row:
                 return {
                     "conversation_id": row[0],
@@ -354,12 +334,10 @@ class Database:
         """List all conversations for a user, ordered by updated_at (most recent first)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT conversation_id, title, created_at, updated_at FROM conversations WHERE user_id = %s ORDER BY updated_at DESC LIMIT %s OFFSET %s",
-                    (user_id, limit, offset)
-                )
-                rows = cur.fetchall()
+            rows = conn.execute(
+                "SELECT conversation_id, title, created_at, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+                (user_id, limit, offset)
+            ).fetchall()
             results: List[Dict[str, Any]] = []
             for r in rows:
                 results.append({
@@ -379,16 +357,14 @@ class Database:
         """Update conversation title."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE conversations SET title = %s WHERE conversation_id = %s",
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE conversations SET title = ? WHERE conversation_id = ?",
                     (title, conversation_id)
                 )
-                updated = cur.rowcount
-            conn.commit()
+                updated = cursor.rowcount
             return updated > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to update conversation title {conversation_id}: {e}")
             return False
         finally:
@@ -400,16 +376,14 @@ class Database:
         timestamp = updated_at or time.time()
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE conversations SET updated_at = %s WHERE conversation_id = %s",
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE conversations SET updated_at = ? WHERE conversation_id = ?",
                     (timestamp, conversation_id)
                 )
-                updated = cur.rowcount
-            conn.commit()
+                updated = cursor.rowcount
             return updated > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to update conversation timestamp {conversation_id}: {e}")
             return False
         finally:
@@ -419,18 +393,16 @@ class Database:
         """Delete a conversation and all its messages (scoped to user)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
+            with conn:
                 # Delete messages first
-                cur.execute("DELETE FROM messages WHERE conversation_id = %s AND user_id = %s", (conversation_id, user_id))
+                conn.execute("DELETE FROM messages WHERE conversation_id = ? AND user_id = ?", (conversation_id, user_id))
                 # Delete conversation
-                cur.execute("DELETE FROM conversations WHERE conversation_id = %s AND user_id = %s", (conversation_id, user_id))
-                deleted = cur.rowcount
-            conn.commit()
+                cursor = conn.execute("DELETE FROM conversations WHERE conversation_id = ? AND user_id = ?", (conversation_id, user_id))
+                deleted = cursor.rowcount
             if deleted > 0:
                 logger.info(f"Deleted conversation {conversation_id} for user {user_id}")
             return deleted > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to delete conversation {conversation_id}: {e}")
             return False
         finally:
@@ -461,16 +433,14 @@ class Database:
 
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO messages (message_id, conversation_id, user_id, role, content, timestamp, metadata) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            with conn:
+                conn.execute(
+                    "INSERT INTO messages (message_id, conversation_id, user_id, role, content, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (message_id, conversation_id, user_id, role, encrypt_message(content, cipher), timestamp, json.dumps(metadata))
                 )
-            conn.commit()
             logger.debug(f"Message stored in conversation {conversation_id}: {message_id}")
             return message_id
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to store message in conversation {conversation_id}: {e}")
             raise
         finally:
@@ -480,21 +450,17 @@ class Database:
         """Retrieve messages for a conversation, ordered by timestamp."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT user_id FROM conversations WHERE conversation_id = %s", (conversation_id,))
-                conv_row = cur.fetchone()
+            conv_row = conn.execute("SELECT user_id FROM conversations WHERE conversation_id = ?", (conversation_id,)).fetchone()
 
             user_id = conv_row[0] if conv_row else None
             cipher = None
             if user_id:
                 cipher = self._get_user_cipher_suite(user_id)
 
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT message_id, role, content, timestamp, metadata FROM messages WHERE conversation_id = %s ORDER BY timestamp ASC LIMIT %s OFFSET %s",
-                    (conversation_id, limit, offset)
-                )
-                rows = cur.fetchall()
+            rows = conn.execute(
+                "SELECT message_id, role, content, timestamp, metadata FROM messages WHERE conversation_id = ? ORDER BY timestamp ASC LIMIT ? OFFSET ?",
+                (conversation_id, limit, offset)
+            ).fetchall()
 
             results: List[Dict[str, Any]] = []
             for r in rows:
@@ -520,15 +486,13 @@ class Database:
         """Delete all messages for a user (scoped deletion)."""
         conn = get_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM messages WHERE user_id = %s", (user_id,))
-                deleted = cur.rowcount
-            conn.commit()
+            with conn:
+                cursor = conn.execute("DELETE FROM messages WHERE user_id = ?", (user_id,))
+                deleted = cursor.rowcount
             if deleted > 0:
                 logger.info(f"Deleted {deleted} messages for user {user_id}")
             return deleted > 0
         except Exception as e:
-            conn.rollback()
             logger.error(f"Failed to delete messages for user {user_id}: {e}")
             return False
         finally:
