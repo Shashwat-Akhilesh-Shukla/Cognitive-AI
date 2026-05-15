@@ -970,6 +970,13 @@ async def chat(
     if not reasoning_engine:
         raise HTTPException(status_code=503, detail="Reasoning engine not initialized")
 
+    import time
+    start_time = time.time()
+    logger.info("=== CHAT REQUEST START ===")
+    logger.info(f"User ID: {user_id}")
+    logger.info(f"User Message: {request.message}")
+    logger.info(f"Detected Expression/Emotion: {request.emotion}")
+
     try:
         
         stm_list = []
@@ -1093,6 +1100,10 @@ async def chat(
         except Exception as e:
             logger.warning(f"Failed to store messages in SQL for user {user_id}: {e}")
 
+        elapsed = time.time() - start_time
+        logger.info("=== CHAT REQUEST COMPLETE ===")
+        logger.info(f"Generation Time: {elapsed:.2f} seconds")
+
         return ChatResponse(
             response=cleaned_response,
             conversation_id=conversation_id,
@@ -1125,6 +1136,13 @@ async def chat_stream(
 
     async def generate_stream():
         """Generate SSE stream with response chunks and metadata."""
+        import time
+        start_time = time.time()
+        logger.info("=== STREAM CHAT REQUEST START ===")
+        logger.info(f"User ID: {user_id}")
+        logger.info(f"User Message: {request.message}")
+        logger.info(f"Detected Expression/Emotion: {request.emotion}")
+
         full_response = ""
         conversation_id = None
         
@@ -1260,6 +1278,9 @@ async def chat_stream(
                 # yield f"data: {json.dumps({'type': 'error', 'message': 'Message persistence failed'})}\n\n"
 
             # Send final metadata event
+            elapsed = time.time() - start_time
+            logger.info("=== STREAM CHAT REQUEST COMPLETE ===")
+            logger.info(f"Generation Time: {elapsed:.2f} seconds")
             yield f"data: {json.dumps({'type': 'done', 'conversation_id': conversation_id})}\n\n"
 
         except Exception as e:
