@@ -123,7 +123,7 @@ class ChatRequest(BaseModel):
 
 class ProviderSwitchRequest(BaseModel):
     """Request model for the /ai/provider switch endpoint."""
-    provider: str  # "gemini" or "perplexity"
+    provider: str  # "gemini", "perplexity", "huggingface", "huggingface_7b", "huggingface_qlora", or "huggingface_llama"
 
 
 class ChatResponse(BaseModel):

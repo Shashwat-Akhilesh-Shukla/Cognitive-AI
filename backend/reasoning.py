@@ -359,11 +359,22 @@ class CognitiveReasoningEngine:
                 from backend.ai_providers import get_registry
                 registry = get_registry()
                 ov = registry.get_provider(provider_name)
-                if ov and ov.is_available:
+                if ov is None:
+                    logger.warning(
+                        f"Provider '{provider_name}' requested but NOT REGISTERED in registry. "
+                        f"Registered: {list(registry._providers.keys())}. "
+                        f"Falling back to active provider '{active_provider.name if active_provider else 'none'}'"
+                    )
+                elif not ov.is_available:
+                    logger.warning(
+                        f"Provider '{provider_name}' is registered but marked unavailable. "
+                        f"Falling back to active provider '{active_provider.name if active_provider else 'none'}'"
+                    )
+                else:
                     active_provider = ov
-                    logger.info(f"Using provider override: {provider_name}")
+                    logger.info(f"Using per-request provider override: {provider_name} (model={ov.model})")
             except Exception as e:
-                logger.warning(f"Failed to use provider override '{provider_name}': {e}")
+                logger.warning(f"Failed to resolve provider override '{provider_name}': {e}")
 
         logger.info(f"LLM request via provider='{active_provider.name if active_provider else 'none'}'")
 

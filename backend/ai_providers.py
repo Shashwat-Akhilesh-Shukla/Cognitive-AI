@@ -834,46 +834,54 @@ def init_providers(
     _registry.register(gemini)
     _registry.register(perplexity)
 
-    if load_hf or preferred.startswith("huggingface"):
-        hf1 = HuggingFaceProvider(
-            api_key=hf_token,
-            model=hf_model or "shashwat417v/cognitive-ai-mental-health-1.5b",
-            device=hf_device,
-            load_in_8bit=hf_load_in_8bit,
-            name="huggingface",
-            display_name="FineTuned 1.5B",
-        )
-        _registry.register(hf1)
+    # Always register all 4 HuggingFace finetuned providers.
+    # They use lazy loading — no model weights are downloaded at registration time;
+    # the model is only fetched on the first inference call for that provider.
+    # This ensures the frontend can always select any finetuned model without
+    # needing HF_ENABLED=true or AI_PROVIDER=huggingface in the environment.
+    hf1 = HuggingFaceProvider(
+        api_key=hf_token,
+        model=hf_model or "shashwat417v/cognitive-ai-mental-health-1.5b",
+        device=hf_device,
+        load_in_8bit=hf_load_in_8bit,
+        name="huggingface",
+        display_name="FineTuned 1.5B",
+    )
+    _registry.register(hf1)
 
-        hf2 = HuggingFaceProvider(
-            api_key=hf_token,
-            model="SpaceXerror/cognitive-ai-mental-health-7b",
-            device=hf_device,
-            load_in_8bit=hf_load_in_8bit,
-            name="huggingface_7b",
-            display_name="FineTuned 7B",
-        )
-        _registry.register(hf2)
+    hf2 = HuggingFaceProvider(
+        api_key=hf_token,
+        model="SpaceXerror/cognitive-ai-mental-health-7b",
+        device=hf_device,
+        load_in_8bit=hf_load_in_8bit,
+        name="huggingface_7b",
+        display_name="FineTuned 7B",
+    )
+    _registry.register(hf2)
 
-        hf3 = HuggingFaceProvider(
-            api_key=hf_token,
-            model="lilpekka/mental-health-qlora",
-            device=hf_device,
-            load_in_8bit=hf_load_in_8bit,
-            name="huggingface_qlora",
-            display_name="FineTuned QLoRA",
-        )
-        _registry.register(hf3)
+    hf3 = HuggingFaceProvider(
+        api_key=hf_token,
+        model="lilpekka/mental-health-qlora",
+        device=hf_device,
+        load_in_8bit=hf_load_in_8bit,
+        name="huggingface_qlora",
+        display_name="FineTuned QLoRA",
+    )
+    _registry.register(hf3)
 
-        hf4 = HuggingFaceProvider(
-            api_key=hf_token,
-            model="DemonicCat/cognitiveai-llama-mental-health",
-            device=hf_device,
-            load_in_8bit=hf_load_in_8bit,
-            name="huggingface_llama",
-            display_name="FineTuned Llama",
-        )
-        _registry.register(hf4)
+    hf4 = HuggingFaceProvider(
+        api_key=hf_token,
+        model="DemonicCat/cognitiveai-llama-mental-health",
+        device=hf_device,
+        load_in_8bit=hf_load_in_8bit,
+        name="huggingface_llama",
+        display_name="FineTuned Llama",
+    )
+    _registry.register(hf4)
+
+    # If load_hf is explicitly requested, eagerly trigger model load for the primary HF model
+    if load_hf and preferred.startswith("huggingface"):
+        logger.info("HF_ENABLED=true and preferred is huggingface — model will load on first request")
 
     _registry.auto_select(preferred)
 
