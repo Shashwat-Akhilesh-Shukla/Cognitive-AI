@@ -271,9 +271,30 @@ function renderProviderSelector() {
         <button
           class="provider-opt-btn ${current === 'huggingface' ? 'active' : ''}"
           data-provider="huggingface"
-          title="Finetuned Mental Health Model"
+          title="Finetuned 1.5B (shashwat417v/cognitive-ai-mental-health-1.5b)"
         >
-          FineTuned Model
+          FT 1.5B
+        </button>
+        <button
+          class="provider-opt-btn ${current === 'huggingface_7b' ? 'active' : ''}"
+          data-provider="huggingface_7b"
+          title="SpaceXerror/cognitive-ai-mental-health-7b"
+        >
+          FT 7B
+        </button>
+        <button
+          class="provider-opt-btn ${current === 'huggingface_qlora' ? 'active' : ''}"
+          data-provider="huggingface_qlora"
+          title="lilpekka/mental-health-qlora"
+        >
+          FT QLoRA
+        </button>
+        <button
+          class="provider-opt-btn ${current === 'huggingface_llama' ? 'active' : ''}"
+          data-provider="huggingface_llama"
+          title="DemonicCat/cognitiveai-llama-mental-health"
+        >
+          FT Llama
         </button>
         <button
           class="provider-opt-btn ${current === 'perplexity' ? 'active' : ''}"

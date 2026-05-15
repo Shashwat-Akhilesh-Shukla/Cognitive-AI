@@ -442,7 +442,11 @@ class HuggingFaceProvider(AIProviderBase):
         model: Optional[str] = None,
         device: Optional[str] = None,
         load_in_8bit: bool = False,
+        name: str = "huggingface",
+        display_name: str = "FineTuned Model",
     ):
+        self.name = name
+        self.display_name = display_name
         # HuggingFace providers don't *require* an API key for public repos,
         # so we treat availability as True regardless and handle auth gracefully.
         super().__init__(api_key or "_public_", model)
@@ -451,9 +455,14 @@ class HuggingFaceProvider(AIProviderBase):
         self._load_in_8bit = load_in_8bit
         self._pipeline = None
         self._tokenizer = None
-        self._available = False  # will flip to True after successful load
+        self._available = True  # Deferred loading assumes it can be loaded
+        self._model_loaded = False
 
+    def _ensure_model_loaded(self) -> None:
+        if self._model_loaded:
+            return
         self._load_model()
+        self._model_loaded = True
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -570,7 +579,12 @@ class HuggingFaceProvider(AIProviderBase):
         max_tokens: int = 512,
         temperature: float = 0.7,
     ) -> str:
-        if not self._available or self._pipeline is None:
+        if not self._available:
+            raise RuntimeError("HuggingFaceProvider is not available.")
+            
+        await asyncio.to_thread(self._ensure_model_loaded)
+        
+        if self._pipeline is None:
             raise RuntimeError(
                 "HuggingFaceProvider is not available — model failed to load. "
                 "Check logs for details."
@@ -596,7 +610,18 @@ class HuggingFaceProvider(AIProviderBase):
         response in word-level chunks so the client still gets a streaming
         experience. True token streaming requires TextIteratorStreamer.
         """
-        if not self._available or self._pipeline is None:
+        if not self._available:
+            yield "HuggingFace provider is not available."
+            return
+
+        try:
+            await asyncio.to_thread(self._ensure_model_loaded)
+        except Exception as exc:
+            logger.error(f"HuggingFaceProvider model load error: {exc}")
+            yield "Failed to load the model."
+            return
+
+        if self._pipeline is None:
             yield "HuggingFace provider is not available — model failed to load."
             return
 
@@ -809,14 +834,46 @@ def init_providers(
     _registry.register(gemini)
     _registry.register(perplexity)
 
-    if load_hf or preferred == "huggingface":
-        hf = HuggingFaceProvider(
+    if load_hf or preferred.startswith("huggingface"):
+        hf1 = HuggingFaceProvider(
             api_key=hf_token,
-            model=hf_model,
+            model=hf_model or "shashwat417v/cognitive-ai-mental-health-1.5b",
             device=hf_device,
             load_in_8bit=hf_load_in_8bit,
+            name="huggingface",
+            display_name="FineTuned 1.5B",
         )
-        _registry.register(hf)
+        _registry.register(hf1)
+
+        hf2 = HuggingFaceProvider(
+            api_key=hf_token,
+            model="SpaceXerror/cognitive-ai-mental-health-7b",
+            device=hf_device,
+            load_in_8bit=hf_load_in_8bit,
+            name="huggingface_7b",
+            display_name="FineTuned 7B",
+        )
+        _registry.register(hf2)
+
+        hf3 = HuggingFaceProvider(
+            api_key=hf_token,
+            model="lilpekka/mental-health-qlora",
+            device=hf_device,
+            load_in_8bit=hf_load_in_8bit,
+            name="huggingface_qlora",
+            display_name="FineTuned QLoRA",
+        )
+        _registry.register(hf3)
+
+        hf4 = HuggingFaceProvider(
+            api_key=hf_token,
+            model="DemonicCat/cognitiveai-llama-mental-health",
+            device=hf_device,
+            load_in_8bit=hf_load_in_8bit,
+            name="huggingface_llama",
+            display_name="FineTuned Llama",
+        )
+        _registry.register(hf4)
 
     _registry.auto_select(preferred)
 

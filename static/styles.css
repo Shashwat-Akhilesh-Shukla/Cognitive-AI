@@ -382,6 +382,7 @@ body {
 
 .provider-options {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   background: #0c0c0c;
   padding: 4px;
