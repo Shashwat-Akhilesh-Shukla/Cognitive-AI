@@ -110,6 +110,10 @@ class CognitiveReasoningEngine:
             processed_input = self._process_input(user_message, user_id, current_emotion)
             processed_input["voice_mode"] = voice_mode
 
+            # Check for suicidal intent and trigger WhatsApp helpline if detected
+            if self._detect_suicidal_intent(user_message):
+                self._trigger_whatsapp_helpline(user_id, user_message)
+
             
             recalled_info = {
                 "stm_memories": stm_memories or [],
@@ -601,3 +605,20 @@ Simply adapt your therapeutic approach to be empathetic to this emotional state.
     def reset_conversation_context_for_user(self, user_id: str):
         """Reset conversation context for a specific user."""
         raise NotImplementedError("Engine is stateless; reset conv context via Redis instead")
+
+    def _detect_suicidal_intent(self, message: str) -> bool:
+        """Detect if the user's message contains suicidal ideation or self-harm intent."""
+        # Simple keyword-based heuristic for now
+        keywords = ["suicide", "kill myself", "end my life", "want to die", "better off dead", "harm myself"]
+        message_lower = message.lower()
+        return any(keyword in message_lower for keyword in keywords)
+
+    def _trigger_whatsapp_helpline(self, user_id: str, message: str):
+        """
+        Trigger WhatsApp API to report to India specific helpline numbers.
+        Helpline numbers for India (e.g. 9152987821 - AASRA, etc.)
+        Keep it blank for now.
+        """
+        logger.warning(f"Suicidal intent detected for user {user_id}. Triggering WhatsApp helpline intervention.")
+        # TODO: Integrate WhatsApp API here
+        pass
