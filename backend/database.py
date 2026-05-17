@@ -37,13 +37,14 @@ def get_connection() -> sqlite3.Connection:
 
 class User:
     """User data model."""
-    def __init__(self, user_id: str, username: str, password_hash: str, email: Optional[str] = None, created_at: Optional[str] = None, encryption_key_encrypted: Optional[str] = None):
+    def __init__(self, user_id: str, username: str, password_hash: str, email: Optional[str] = None, created_at: Optional[str] = None, encryption_key_encrypted: Optional[str] = None, emergency_contact: Optional[str] = None):
         self.user_id = user_id
         self.username = username
         self.password_hash = password_hash
         self.email = email
         self.created_at = created_at or datetime.utcnow().isoformat()
         self.encryption_key_encrypted = encryption_key_encrypted
+        self.emergency_contact = emergency_contact
 
     def to_dict(self) -> Dict[str, Any]:
         """Return user data as dict (without password hash or internal keys)."""
@@ -51,7 +52,8 @@ class User:
             "user_id": self.user_id,
             "username": self.username,
             "email": self.email,
-            "created_at": self.created_at
+            "created_at": self.created_at,
+            "emergency_contact": self.emergency_contact
         }
 
 
@@ -73,7 +75,8 @@ class Database:
                         password_hash TEXT NOT NULL,
                         email TEXT,
                         created_at TEXT NOT NULL,
-                        encryption_key_encrypted TEXT
+                        encryption_key_encrypted TEXT,
+                        emergency_contact TEXT
                     )
                 """)
 
@@ -84,6 +87,13 @@ class Database:
                     logger.info("Migrating users table: adding encryption_key_encrypted column")
                     try:
                         conn.execute("ALTER TABLE users ADD COLUMN encryption_key_encrypted TEXT")
+                    except Exception as e:
+                        logger.error(f"Migration failed: {e}")
+
+                if "emergency_contact" not in columns:
+                    logger.info("Migrating users table: adding emergency_contact column")
+                    try:
+                        conn.execute("ALTER TABLE users ADD COLUMN emergency_contact TEXT")
                     except Exception as e:
                         logger.error(f"Migration failed: {e}")
 
@@ -132,21 +142,21 @@ class Database:
         finally:
             conn.close()
 
-    def create_user(self, user_id: str, username: str, password_hash: str, email: Optional[str] = None) -> User:
+    def create_user(self, user_id: str, username: str, password_hash: str, email: Optional[str] = None, emergency_contact: Optional[str] = None) -> User:
         """Create a new user in the database with a personal encryption key."""
 
         # Generate and encrypt a new user-bound key
         raw_key = generate_user_key()
         enc_key = encrypt_user_key(raw_key)
 
-        user = User(user_id, username, password_hash, email, encryption_key_encrypted=enc_key)
+        user = User(user_id, username, password_hash, email, encryption_key_encrypted=enc_key, emergency_contact=emergency_contact)
 
         conn = get_connection()
         try:
             with conn:
                 conn.execute(
-                    "INSERT INTO users (user_id, username, password_hash, email, created_at, encryption_key_encrypted) VALUES (?, ?, ?, ?, ?, ?)",
-                    (user.user_id, user.username, user.password_hash, user.email, user.created_at, user.encryption_key_encrypted)
+                    "INSERT INTO users (user_id, username, password_hash, email, created_at, encryption_key_encrypted, emergency_contact) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (user.user_id, user.username, user.password_hash, user.email, user.created_at, user.encryption_key_encrypted, user.emergency_contact)
                 )
             logger.info(f"User created: {username} (Secure Key Generated)")
             return user
@@ -164,11 +174,11 @@ class Database:
         conn = get_connection()
         try:
             row = conn.execute(
-                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE username = ?",
+                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted, emergency_contact FROM users WHERE username = ?",
                 (username,)
             ).fetchone()
             if row:
-                return User(row[0], row[1], row[2], row[3], row[4], row[5])
+                return User(row[0], row[1], row[2], row[3], row[4], row[5], row[6])
             return None
         finally:
             conn.close()
@@ -178,11 +188,11 @@ class Database:
         conn = get_connection()
         try:
             row = conn.execute(
-                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted FROM users WHERE user_id = ?",
+                "SELECT user_id, username, password_hash, email, created_at, encryption_key_encrypted, emergency_contact FROM users WHERE user_id = ?",
                 (user_id,)
             ).fetchone()
             if row:
-                return User(row[0], row[1], row[2], row[3], row[4], row[5])
+                return User(row[0], row[1], row[2], row[3], row[4], row[5], row[6])
             return None
         finally:
             conn.close()

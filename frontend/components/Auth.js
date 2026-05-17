@@ -8,6 +8,7 @@ export default function Auth({ onAuthSuccess }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [email, setEmail] = useState('')
+  const [emergencyContact, setEmergencyContact] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -19,7 +20,10 @@ export default function Auth({ onAuthSuccess }) {
     try {
       const endpoint = isSignup ? '/auth/signup' : '/auth/login'
       const payload = { username, password }
-      if (isSignup) payload.email = email || undefined
+      if (isSignup) {
+        payload.email = email || undefined
+        payload.emergency_contact = emergencyContact || undefined
+      }
 
       const res = await fetch(`${BACKEND_URL}${endpoint}`, {
         method: 'POST',
@@ -71,16 +75,28 @@ export default function Auth({ onAuthSuccess }) {
           </div>
 
           {isSignup && (
-            <div className="form-group">
-              <label htmlFor="email">Email (optional)</label>
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter email"
-              />
-            </div>
+            <>
+              <div className="form-group">
+                <label htmlFor="email">Email (optional)</label>
+                <input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter email"
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="emergencyContact">Emergency Contact (optional)</label>
+                <input
+                  id="emergencyContact"
+                  type="tel"
+                  value={emergencyContact}
+                  onChange={(e) => setEmergencyContact(e.target.value)}
+                  placeholder="Enter emergency contact number"
+                />
+              </div>
+            </>
           )}
 
           <div className="form-group">

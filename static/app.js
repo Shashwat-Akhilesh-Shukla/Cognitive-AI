@@ -98,6 +98,11 @@ function renderAuth() {
             <input id="email" type="email" placeholder="Enter email" autocomplete="email">
           </div>
 
+          <div id="emergency-contact-group" class="form-group" style="display:none">
+            <label for="emergency-contact">Emergency Contact (optional)</label>
+            <input id="emergency-contact" type="tel" placeholder="Enter emergency contact number">
+          </div>
+
           <div class="form-group">
             <label for="password">Password</label>
             <input id="password" type="password" placeholder="Enter password" required minlength="6" autocomplete="current-password">
@@ -126,11 +131,13 @@ function attachAuthListeners() {
   const toggleBtn = document.getElementById('toggle-mode');
   const toggleText = document.getElementById('toggle-text');
   const emailGroup = document.getElementById('email-group');
+  const emergencyContactGroup = document.getElementById('emergency-contact-group');
   const errorDiv = document.getElementById('auth-error');
 
   toggleBtn.addEventListener('click', () => {
     isSignup = !isSignup;
     emailGroup.style.display = isSignup ? 'flex' : 'none';
+    emergencyContactGroup.style.display = isSignup ? 'flex' : 'none';
     submitBtn.textContent = isSignup ? 'Sign Up' : 'Login';
     toggleText.textContent = isSignup ? 'Already have an account?' : "Don't have an account?";
     toggleBtn.textContent = isSignup ? 'Login' : 'Sign Up';
@@ -146,11 +153,15 @@ function attachAuthListeners() {
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
     const email = document.getElementById('email')?.value?.trim() || '';
+    const emergencyContact = document.getElementById('emergency-contact')?.value?.trim() || '';
 
     try {
       const endpoint = isSignup ? '/auth/signup' : '/auth/login';
       const payload = { username, password };
-      if (isSignup && email) payload.email = email;
+      if (isSignup) {
+        if (email) payload.email = email;
+        if (emergencyContact) payload.emergency_contact = emergencyContact;
+      }
 
       const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',

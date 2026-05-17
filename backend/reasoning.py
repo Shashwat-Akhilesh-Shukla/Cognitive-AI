@@ -85,7 +85,8 @@ class CognitiveReasoningEngine:
                         conversation_id: str = None,
                         current_emotion: str = "neutral",
                         voice_mode: bool = False,
-                        provider_name: Optional[str] = None) -> Dict[str, Any]:
+                        provider_name: Optional[str] = None,
+                        emergency_contact: Optional[str] = None) -> Dict[str, Any]:
         """
         Process a user message through the cognitive loop.
 
@@ -99,6 +100,7 @@ class CognitiveReasoningEngine:
             current_emotion: User's current emotion
             voice_mode: If True, generates shorter responses optimized for TTS
             provider_name: Optional override for the AI provider to use
+            emergency_contact: User's emergency contact number
 
         Returns:
             Response dictionary with message, reasoning, and metadata
@@ -112,7 +114,7 @@ class CognitiveReasoningEngine:
 
             # Check for suicidal intent and trigger WhatsApp helpline if detected
             if self._detect_suicidal_intent(user_message):
-                self._trigger_whatsapp_helpline(user_id, user_message)
+                self._trigger_whatsapp_helpline(user_id, user_message, emergency_contact)
 
             
             recalled_info = {
@@ -613,12 +615,14 @@ Simply adapt your therapeutic approach to be empathetic to this emotional state.
         message_lower = message.lower()
         return any(keyword in message_lower for keyword in keywords)
 
-    def _trigger_whatsapp_helpline(self, user_id: str, message: str):
+    def _trigger_whatsapp_helpline(self, user_id: str, message: str, emergency_contact: Optional[str] = None):
         """
         Trigger WhatsApp API to report to India specific helpline numbers.
         Helpline numbers for India (e.g. 9152987821 - AASRA, etc.)
         Keep it blank for now.
         """
         logger.warning(f"Suicidal intent detected for user {user_id}. Triggering WhatsApp helpline intervention.")
+        if emergency_contact:
+            logger.warning(f"HIGH PRIORITY: Alerting emergency contact {emergency_contact} for user {user_id}.")
         # TODO: Integrate WhatsApp API here
         pass

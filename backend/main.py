@@ -95,6 +95,7 @@ class SignupRequest(BaseModel):
     username: str
     password: str
     email: Optional[str] = None
+    emergency_contact: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
@@ -674,7 +675,8 @@ async def signup(request: SignupRequest):
             user_id=user_id,
             username=request.username,
             password_hash=password_hash,
-            email=request.email
+            email=request.email,
+            emergency_contact=request.emergency_contact
         )
 
         
@@ -1018,6 +1020,10 @@ async def chat(
             pdf_snippets = []
 
         
+        # Retrieve user to get emergency contact
+        user = db.get_user_by_id(user_id) if db else None
+        emergency_contact = user.emergency_contact if user else None
+
         result = await reasoning_engine.process_message(
             user_message=request.message,
             user_id=user_id,
@@ -1025,7 +1031,8 @@ async def chat(
             ltm_memories=ltm_list,
             pdf_snippets=pdf_snippets,
             current_emotion=request.emotion,
-            provider_name=request.provider
+            provider_name=request.provider,
+            emergency_contact=emergency_contact
         )
 
         
